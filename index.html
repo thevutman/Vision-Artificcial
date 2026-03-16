@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Viento de Otoño - Enriquecido</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.js"></script>
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background-color: #120b07; /* Fondo más inmersivo y oscuro */
+      cursor: none; /* Oculta el mouse para más inmersión */
+    }
+  </style>
+</head>
+<body>
+  <script>
+    // --- VARIABLES GLOBALES ---
+    let video;
+    let prevPixels = [];
+    const vScale = 8; 
+    
+    let particulas = [];
+    const NUM_PARTICULAS = 500; // Aumentamos la cantidad por la profundidad
+
+    let prevCoMX = 0;
+    let prevCoMY = 0;
+    let smoothedDeltaX = 0;
+    let smoothedDeltaY = 0;
+
+    let variacionActual = "Reposo";
+    
+    // Calibración invisible (Se ajusta con flechas Arriba/Abajo)
+    let threshold = 40; 
+
+    function setup() {
+      createCanvas(windowWidth, windowHeight);
+      pixelDensity(1);
+
+      video = createCapture(VIDEO);
+      video.size(width / vScale, height / vScale);
+      video.hide(); 
+
+      for (let i = 0; i < NUM_PARTICULAS; i++) {
+        particulas.push(new Hoja(random(width), random(height)));
+      }
+      
+      console.log("Iniciando. Usa las flechas ARRIBA y ABAJO para ajustar el Threshold.");
+    }
+
+    function draw() {
+      // Fondo con alpha para rastro de movimiento
+      background(18, 11, 7, 90);
+
+      video.loadPixels();
+      let motionCount = 0;
+      let sumX = 0;
+      let sumY = 0;
+
+      // FRAME DIFFERENCE
+      if (video.pixels.length > 0 && prevPixels.length > 0) {
+        for (let y = 0; y < video.height; y++) {
+          for (let x = 0; x < video.width; x++) {
+            let index = (x + y * video.width) * 4;
+            
+            let r1 = prevPixels[index]; let g1 = prevPixels[index + 1]; let b1 = prevPixels[index + 2];
+            let r2 = video.pixels[index]; let g2 = video.pixels[index + 1]; let b2 = video.pixels[index + 2];
+
+            let diff = dist(r1, g1, b1, r2, g2, b2);
+
+            if (diff > threshold) {
+              // MODO ESPEJO: Invertimos la coordenada X para que la interacción sea natural
+              sumX += (video.width - 1 - x);
+              sumY += y;
+              motionCount++;
+            }
+          }
+        }
+      }
+
+      if (video.pixels.length > 0) {
+        prevPixels = new Uint8ClampedArray(video.pixels);
+      }
+
+      // ANÁLISIS VECTORIAL
+      if (motionCount > 40) {
+        let currentCoMX = (sumX / motionCount) * vScale;
+        let currentCoMY = (sumY / motionCount) * vScale;
+
+        let deltaX = currentCoMX - prevCoMX;
+        let deltaY = currentCoMY - prevCoMY;
+
+        prevCoMX = currentCoMX;
+        prevCoMY = currentCoMY;
+
+        smoothedDeltaX = lerp(smoothedDeltaX, deltaX, 0.15);
+        smoothedDeltaY = lerp(smoothedDeltaY, deltaY, 0.15);
+
+        if (abs(smoothedDeltaX) > abs(smoothedDeltaY) && abs(smoothedDeltaX) > 2) {
+          variacionActual = "Viento Lateral";
+        } else if (smoothedDeltaY < -2) {
+          variacionActual = "Corriente Ascendente"; 
+        } else if (smoothedDeltaY > 2) {
+          variacionActual = "Caída Pesada"; 
+        }
+      } else {
+        smoothedDeltaX = lerp(smoothedDeltaX, 0, 0.05);
+        smoothedDeltaY = lerp(smoothedDeltaY, 0, 0.05);
+        variacionActual = "Reposo";
+      }
+
+      let fuerzaViento = createVector(smoothedDeltaX * 0.06, smoothedDeltaY * 0.06);
+
+      // ACTUALIZAR HOJAS
+      for (let hoja of particulas) {
+        let gravedad = createVector(0, 0.02 * hoja.z); // Gravedad afectada por profundidad
+
+        if (variacionActual === "Caída Pesada") {
+          gravedad.y = 0.2 * hoja.z; 
+        } else if (variacionActual === "Corriente Ascendente") {
+          gravedad.y = -0.06 * hoja.z; 
+        }
+
+        hoja.aplicarFuerza(gravedad);
+        
+        if (motionCount > 40) {
+           hoja.aplicarFuerza(fuerzaViento);
+        }
+
+        hoja.actualizar(variacionActual);
+        hoja.mostrar();
+      }
+    }
+
+    // Controles de calibración ocultos
+    function keyPressed() {
+      if (keyCode === UP_ARROW) {
+        threshold += 5;
+        console.log("Threshold subió a: " + threshold);
+      } else if (keyCode === DOWN_ARROW) {
+        threshold = max(5, threshold - 5);
+        console.log("Threshold bajó a: " + threshold);
+      }
+    }
+
+    // --- CLASE HOJA MEJORADA ---
+    class Hoja {
+      constructor(x, y) {
+        this.pos = createVector(x, y);
+        this.vel = createVector(random(-1, 1), random(0, 2));
+        this.acc = createVector(0, 0);
+        this.masa = random(1, 3); 
+        
+        // PROFUNDIDAD (Efecto Paralaje)
+        // Valores de 0.5 (lejos) a 2.5 (muy cerca)
+        this.z = random(0.5, 2.5); 
+        
+        // Colores base cálidos
+        this.rBase = random(200, 255);
+        this.gBase = random(80, 160);
+        this.bBase = random(0, 40);
+        this.opacidad = map(this.z, 0.5, 2.5, 100, 255); // Las lejanas son más transparentes
+        
+        this.tamanoBase = random(4, 10) * this.z; // Tamaño afectado por profundidad
+        this.angulo = random(TWO_PI);
+        this.velocidadGiro = random(-0.05, 0.05);
+      }
+
+      aplicarFuerza(fuerza) {
+        let f = p5.Vector.div(fuerza, this.masa);
+        f.mult(this.z); // Paralaje: El viento afecta MÁS a las que están cerca
+        this.acc.add(f);
+      }
+
+      actualizar(estado) {
+        // Turbulencia con Perlin Noise si hay viento
+        if (estado === "Viento Lateral") {
+           // Generamos un ángulo caótico basado en la posición de la hoja y el tiempo
+           let ruido = noise(this.pos.x * 0.01, this.pos.y * 0.01, frameCount * 0.01);
+           let anguloRuido = map(ruido, 0, 1, -PI, PI);
+           let fuerzaRuido = p5.Vector.fromAngle(anguloRuido).mult(0.05 * this.z);
+           this.acc.add(fuerzaRuido);
+        }
+
+        this.vel.mult(0.92); // Fricción del aire
+        this.vel.add(this.acc);
+        this.pos.add(this.vel);
+        this.acc.mult(0); 
+        
+        this.angulo += this.velocidadGiro + (this.vel.x * 0.02);
+
+        // Reinicio de bordes suave
+        if (this.pos.y > height + 50) {
+          this.pos.y = -50;
+          this.pos.x = random(width);
+          this.vel.y = 0;
+        } else if (this.pos.y < -50) {
+          this.pos.y = height + 50;
+        }
+
+        if (this.pos.x > width + 50) this.pos.x = -50;
+        if (this.pos.x < -50) this.pos.x = width + 50;
+      }
+
+      mostrar() {
+        push();
+        translate(this.pos.x, this.pos.y);
+        rotate(this.angulo);
+        noStroke();
+        
+        // Color dinámico: se vuelve más brillante si se mueve rápido
+        let velocidadActual = this.vel.mag();
+        let brilloExtra = map(velocidadActual, 0, 15, 0, 100);
+        fill(this.rBase + brilloExtra, this.gBase + (brilloExtra*0.5), this.bBase, this.opacidad);
+        
+        ellipse(0, 0, this.tamanoBase * 1.5, this.tamanoBase);
+        
+        fill(0, 40); // Sombra interior
+        ellipse(0, 0, this.tamanoBase * 0.8, this.tamanoBase * 0.2);
+        pop();
+      }
+    }
+
+    function windowResized() {
+      resizeCanvas(windowWidth, windowHeight);
+    }
+  </script>
+</body>
+</html>
